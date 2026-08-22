@@ -1,0 +1,168 @@
+# Licences resolved from upstream, for models whose zoo config leaves the field blank.
+#
+# The zoo declares no `license_name` for 73 of 233 models. 28 of those name an upstream
+# in their `source` field, so their terms are one lookup away rather than unknowable.
+# This file is that lookup, recorded so the build reads it offline and a reviewer can
+# repeat it.
+#
+# `endpoint` says how each answer was obtained, and the distinction matters: `gh-api`
+# is GitHub's licence classifier, and `gh-file` is the repository's LICENSE read
+# directly. The classifier answers NOASSERTION for tensorflow/models because its LICENSE
+# carries a preamble before the Apache text -- and that same LICENSE states that
+# everything under /research is Apache-2.0. An API that cannot classify a licence has
+# not found the repository unlicensed, so five models come back on the strength of the
+# file rather than the classifier.
+#
+# Cross-checked against Google's third-party licence classification, which sorts
+# licences by obligation rather than by name:
+#
+#   Apache-2.0, MIT       Notice      usable with attribution, which all 23 keepers are
+#   AGPL-3.0              Restricted  which is why yolov5s_personface stays out
+#   Apple Public Source   Reciprocal  and fastvit is not APSL, it is Apple sample-code
+#                                     style, which appears nowhere on that list
+#
+# An unlisted licence from a vendor whose listed licence is reciprocal is not a licence
+# to wave through. https://opensource.google/documentation/reference/thirdparty/licenses
+# resolved: 2026-08-22
+
+models:
+  bert_base_uncased:
+    licence: 'apache-2.0'
+    endpoint: hf-api:google-bert/bert-base-uncased
+    permissive: true
+    evidence: 'cardData.license'
+  clip_resnet_50_text_encoder:
+    licence: 'mit'
+    endpoint: hf-api:timm/resnet50_clip.openai
+    permissive: true
+    evidence: 'cardData.license'
+  clip_resnet_50x4_text_encoder:
+    licence: 'mit'
+    endpoint: hf-api:timm/resnet50x4_clip.openai
+    permissive: true
+    evidence: 'cardData.license'
+  clip_vit_l_14_laion2B_text_encoder:
+    licence: 'mit'
+    endpoint: hf-api:laion/CLIP-ViT-L-14-laion2B-s32B-b82K
+    permissive: true
+    evidence: 'cardData.license'
+  davit_tiny:
+    licence: 'apache-2.0'
+    endpoint: hf-api:timm/davit_tiny.msft_in1k
+    permissive: true
+    evidence: 'cardData.license'
+  deit_base:
+    licence: 'Apache-2.0'
+    endpoint: gh-api:facebookresearch/deit
+    permissive: true
+    evidence: 'license.spdx_id'
+  deit_small:
+    licence: 'Apache-2.0'
+    endpoint: gh-api:facebookresearch/deit
+    permissive: true
+    evidence: 'license.spdx_id'
+  deit_tiny:
+    licence: 'Apache-2.0'
+    endpoint: gh-api:facebookresearch/deit
+    permissive: true
+    evidence: 'license.spdx_id'
+  depth_anything_v2_vits:
+    licence: 'apache-2.0'
+    endpoint: hf-api:depth-anything/Depth-Anything-V2-Small-hf
+    permissive: true
+    evidence: 'cardData.license'
+  depth_anything_vits:
+    licence: 'apache-2.0'
+    endpoint: hf-api:LiheYoung/depth-anything-small-hf
+    permissive: true
+    evidence: 'cardData.license'
+  swin_small:
+    licence: 'apache-2.0'
+    endpoint: hf-api:microsoft/swin-small-patch4-window7-224
+    permissive: true
+    evidence: 'cardData.license'
+  swin_tiny:
+    licence: 'apache-2.0'
+    endpoint: hf-api:microsoft/swin-tiny-patch4-window7-224
+    permissive: true
+    evidence: 'cardData.license'
+  vit_base:
+    licence: 'Apache-2.0'
+    endpoint: gh-api:rwightman/pytorch-image-models
+    permissive: true
+    evidence: 'license.spdx_id'
+  vit_base_bn:
+    licence: 'Apache-2.0'
+    endpoint: gh-api:rwightman/pytorch-image-models
+    permissive: true
+    evidence: 'license.spdx_id'
+  vit_small:
+    licence: 'Apache-2.0'
+    endpoint: gh-api:rwightman/pytorch-image-models
+    permissive: true
+    evidence: 'license.spdx_id'
+  vit_small_bn:
+    licence: 'Apache-2.0'
+    endpoint: gh-api:rwightman/pytorch-image-models
+    permissive: true
+    evidence: 'license.spdx_id'
+  vit_tiny:
+    licence: 'Apache-2.0'
+    endpoint: gh-api:rwightman/pytorch-image-models
+    permissive: true
+    evidence: 'license.spdx_id'
+  vit_tiny_bn:
+    licence: 'Apache-2.0'
+    endpoint: gh-api:rwightman/pytorch-image-models
+    permissive: true
+    evidence: 'license.spdx_id'
+  inception_v1:
+    licence: 'Apache-2.0'
+    endpoint: gh-file:tensorflow/models/LICENSE
+    permissive: true
+    evidence: 'LICENSE names /research as Apache-2.0; these checkpoints are research/slim'
+  mobilenet_v1:
+    licence: 'Apache-2.0'
+    endpoint: gh-file:tensorflow/models/LICENSE
+    permissive: true
+    evidence: 'LICENSE names /research as Apache-2.0; these checkpoints are research/slim'
+  mobilenet_v2_1.0:
+    licence: 'Apache-2.0'
+    endpoint: gh-file:tensorflow/models/LICENSE
+    permissive: true
+    evidence: 'LICENSE names /research as Apache-2.0; these checkpoints are research/slim'
+  mobilenet_v2_1.4:
+    licence: 'Apache-2.0'
+    endpoint: gh-file:tensorflow/models/LICENSE
+    permissive: true
+    evidence: 'LICENSE names /research as Apache-2.0; these checkpoints are research/slim'
+  mobilenet_v3:
+    licence: 'Apache-2.0'
+    endpoint: gh-file:tensorflow/models/LICENSE
+    permissive: true
+    evidence: 'LICENSE names /research as Apache-2.0; these checkpoints are research/slim'
+  clip_vit_b_16_text_encoder:
+    licence: '(none stated)'
+    endpoint: hf-api:openai/clip-vit-base-patch16
+    permissive: false
+    evidence: 'no cardData.license, no licence tag, no license line in README'
+  clip_vit_b_32_text_encoder:
+    licence: '(none stated)'
+    endpoint: hf-api:openai/clip-vit-base-patch32
+    permissive: false
+    evidence: 'no cardData.license, no licence tag, no license line in README'
+  clip_vit_l_14_text_encoder:
+    licence: '(none stated)'
+    endpoint: hf-api:openai/clip-vit-large-patch14
+    permissive: false
+    evidence: 'no cardData.license, no licence tag, no license line in README'
+  fastvit_sa12:
+    licence: 'Apple Sample Code style'
+    endpoint: gh-file:apple/ml-fastvit/LICENSE
+    permissive: false
+    evidence: "permits use, modification and redistribution, grants no patent rights, says personal licence; not on Google's third-party list, and the Apple licence that is on it (APSL) is classified Reciprocal"
+  yolov5s_personface:
+    licence: 'AGPL-3.0'
+    endpoint: gh-api:ultralytics/yolov5
+    permissive: false
+    evidence: 'share-alike, and now excluded for a named reason rather than for silence'
