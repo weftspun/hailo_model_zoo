@@ -62,6 +62,46 @@ import sys
 
 import yaml
 
+# The licence policy, as data rather than as a list somebody typed into a delete command.
+#
+# KEEP means the terms permit commercial use and derivatives and can be read without
+# accepting them, which is the same bar `filter_coco_licenses.py` applies to images.
+# Everything else goes, and each exclusion carries the reason it went.
+#
+# `BSD3-Clause` is kept although it is not the SPDX spelling -- SPDX is `BSD-3-Clause`. The
+# string is a typo for an unambiguous licence, which is a different thing from `YOLO` and
+# `NVIDIA`, where the name identifies no licence at all and the terms are whatever the URL
+# beside them says on the day it is read. The source string is not rewritten here.
+#
+# THE COMPARISON IS NORMALISED, AND IT WAS NOT AT FIRST. The zoo writes `Apache-2.0` and
+# Hugging Face writes `apache-2.0`, so a set membership test against the zoo's spelling
+# deleted nine models whose licences had already been read and cleared. Nothing about the
+# licence differed; the capitalisation did.
+#
+# The first repair was worse than the bug: it kept an upstream licence by trusting the
+# resolution file's `permissive` flag and skipping the name test, which left two rules that
+# could disagree about the same licence. There is one rule now. A licence is permissive when
+# its normalised name is in KEEP, whoever said it, and the resolution file's flag is checked
+# against that rather than believed.
+KEEP = {"apache-2.0", "mit", "bsd3-clause", "bsd-3-clause", "bsd-2-clause"}
+SHARE_ALIKE = {"gpl-3.0", "agpl-3.0", "gpl-2.0", "cc-by-sa-4.0"}
+
+
+def normalise(licence):
+    """Fold a licence name to compare it. Case and surrounding space only.
+
+    Deliberately not a synonym table. Mapping `Apache License 2.0` onto `apache-2.0` would
+    be this file deciding what a string means, and the point of the vocabulary is that the
+    layer stores what the source said. Folding case compares two spellings of one name;
+    mapping synonyms invents an equivalence.
+    """
+    return str(licence).strip().lower()
+REASON_NONE = "no licence declared, and the config names no upstream to ask"
+REASON_UNRESOLVED = "no licence declared, and the named upstream states none either"
+REASON_TERMS = "upstream terms are not clearly permissive, so somebody must decide"
+REASON_SHARE_ALIKE = "share-alike: the terms propagate into anything built on it"
+REASON_UNREADABLE = "the name identifies no licence, so the terms cannot be read"
+
 UNIT = {"G": 1.0, "M": 1.0, "K": 1e-3}
 SHAPE = re.compile(r"(\d+)x(\d+)x(\d+)")
 NUMBER = re.compile(r"([0-9.]+)\s*([A-Za-z]*)")
@@ -104,12 +144,30 @@ def number(value, field, name, failures):
     return float(m.group(1)) * UNIT.get(m.group(2), 1.0)
 
 
+def load_resolved():
+    """The upstream lookups, read from disk rather than from the network.
+
+    A build that queries an API gets a different answer the day somebody edits a model card,
+    with nothing in the diff to show it. This file is the answer, dated, with the endpoint
+    that gave it, and it is reviewed like any other change.
+    """
+    path = pathlib.Path(__file__).with_name("licences_resolved.yaml")
+    if not path.exists():
+        return {}
+    return (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("models", {})
+
+
+RESOLVED = load_resolved()
+
+
 def build(root, out_path):
     from pxr import Sdf, Usd, UsdGeom, Vt
 
     models = read(root)
     tasks, frameworks, licences = Vocabulary(), Vocabulary(), Vocabulary()
     datasets, metrics, archs = Vocabulary(), Vocabulary(), Vocabulary()
+    reasons = Vocabulary()
+    origins = Vocabulary()
     rel = collections.defaultdict(list)
     failures = []
 
@@ -134,12 +192,23 @@ def build(root, out_path):
         if "source" in info:
             satellite("ModelSource", "url", str(info["source"]))
 
+        # The zoo's own field first, then what the upstream said when the zoo said nothing.
+        # `licences_resolved.yaml` records that lookup with the endpoint that answered, so a
+        # licence here is either the zoo's claim or a citation, never this file's opinion.
+        declared = info.get("license_name")
+        origin = "zoo"
+        resolved = RESOLVED.get(name)
+        if declared is None and resolved and resolved.get("permissive"):
+            declared, origin = resolved["licence"], "upstream"
+
+
         # Licence name and URL travel together or not at all: a URL with no name is a link
         # nobody can gate on, and a name with no URL is a claim with no source.
-        if "license_name" in info:
+        if declared is not None:
             rel["ModelLicence.model_id"].append(model_id)
-            rel["ModelLicence.licence_id"].append(licences.id(str(info["license_name"])))
+            rel["ModelLicence.licence_id"].append(licences.id(str(declared)))
             rel["ModelLicence.url"].append(str(info.get("license_url", "")))
+            rel["ModelLicence.origin_id"].append(origins.id(origin))
 
         if "eval_metric" in info and "full_precision_result" in info:
             rel["ModelResult.model_id"].append(model_id)
@@ -173,10 +242,49 @@ def build(root, out_path):
         for arch in info.get("supported_hw_arch") or []:
             satellite("ModelHardware", "arch_id", archs.id(str(arch)))
 
+        # The judgement, recorded per model. `ModelRemoved` is what lets the tree be pruned
+        # without losing the fact that the model exists upstream and why it is not here.
+        if declared is not None:
+            # One rule, applied to the normalised name, whoever supplied it.
+            if normalise(declared) in KEEP:
+                reason = None
+            elif normalise(declared) in SHARE_ALIKE:
+                reason = REASON_SHARE_ALIKE
+            else:
+                reason = REASON_UNREADABLE
+
+            # And the resolution file is checked against that rule rather than trusted. If
+            # it calls a licence permissive that KEEP does not recognise, one of the two is
+            # wrong and the run stops instead of guessing which.
+            if resolved and origin == "upstream":
+                flagged = bool(resolved.get("permissive"))
+                if flagged != (reason is None):
+                    failures.append(
+                        f"{name}: licences_resolved.yaml says permissive={flagged} for "
+                        f"{declared!r}, and the policy says {reason is None}"
+                    )
+        elif resolved:
+            licence = str(resolved.get("licence", "")).upper()
+            if "GPL" in licence:
+                reason = REASON_SHARE_ALIKE
+            elif "NONE STATED" in licence:
+                reason = REASON_UNRESOLVED
+            else:
+                reason = REASON_TERMS
+        else:
+            reason = REASON_NONE
+        if reason is not None:
+            rel["ModelRemoved.model_id"].append(model_id)
+            rel["ModelRemoved.reason_id"].append(reasons.id(reason))
+
     if failures:
         for f in failures:
             print(f"  FAIL {f}")
-        raise SystemExit(f"{len(failures)} value(s) did not parse; nothing written")
+        # Not only parse failures any more: a resolution file that disagrees with the policy
+        # lands here too, and calling that a parse error sends the next reader to the wrong
+        # place.
+        raise SystemExit(f"{len(failures)} problem(s); nothing written, because a partial "
+                         f"inventory that looks complete is worse than none")
 
     stage = Usd.Stage.CreateNew(str(out_path))
     # Neither means anything for a table of model metadata, and both are here because
@@ -191,7 +299,8 @@ def build(root, out_path):
 
     vocab_prim = stage.DefinePrim("/HailoModelZoo/Vocabulary", "Scope")
     for vname, vocab in (("Tasks", tasks), ("Frameworks", frameworks), ("Licences", licences),
-                         ("Datasets", datasets), ("Metrics", metrics), ("HardwareArchs", archs)):
+                         ("Datasets", datasets), ("Metrics", metrics), ("HardwareArchs", archs),
+                         ("RemovalReasons", reasons), ("LicenceOrigins", origins)):
         p = stage.DefinePrim(f"/HailoModelZoo/Vocabulary/{vname}", "Scope")
         a = p.CreateAttribute("value", Sdf.ValueTypeNames.StringArray)
         a.Set(Vt.StringArray(vocab.strings()))
@@ -229,7 +338,8 @@ def build(root, out_path):
 
     print(f"  {len(models)} models -> {out_path}")
     for vname, vocab in (("tasks", tasks), ("frameworks", frameworks), ("licences", licences),
-                         ("datasets", datasets), ("metrics", metrics), ("hw archs", archs)):
+                         ("datasets", datasets), ("metrics", metrics), ("hw archs", archs),
+                         ("reasons", reasons), ("origins", origins)):
         print(f"    vocabulary {vname:11s} {len(vocab):4d}")
     for relation in relations:
         n = len(rel[f"{relation}.model_id"])
@@ -237,8 +347,53 @@ def build(root, out_path):
     return 0
 
 
-def check(path):
-    """Re-open and verify the invariants ETNF is about, importing nothing from upstream."""
+def prune(layer_path, tree_root):
+    """Delete the configs of models the policy excludes. The layer keeps the record.
+
+    This is the half that makes the layer load-bearing rather than decorative. After it runs,
+    `cfg/networks` holds only models whose terms permit commercial use and derivatives, and
+    the only remaining trace of the other 129 is their rows here -- name, task, licence,
+    metrics, and the reason each was removed.
+
+    The point is that "we deleted the ones we cannot use" and "we do not know what we deleted"
+    are different states, and a tree pruned without a record is the second one.
+    """
+    from pxr import Usd
+
+    stage = Usd.Stage.Open(str(layer_path))
+    models = stage.GetPrimAtPath("/HailoModelZoo/Relations/Models")
+    names = list(models.GetAttribute("name").Get() or [])
+    paths = list(models.GetAttribute("config_path").Get() or [])
+    removed = stage.GetPrimAtPath("/HailoModelZoo/Relations/ModelRemoved")
+    ids = list(removed.GetAttribute("model_id").Get() or [])
+    reason_ids = list(removed.GetAttribute("reason_id").Get() or [])
+    reasons = list(stage.GetPrimAtPath("/HailoModelZoo/Vocabulary/RemovalReasons")
+                   .GetAttribute("value").Get() or [])
+
+    counts, gone, missing = collections.Counter(), 0, []
+    for model_id, reason_id in zip(ids, reason_ids):
+        target = pathlib.Path(tree_root) / paths[model_id]
+        counts[reasons[reason_id]] += 1
+        if target.exists():
+            target.unlink()
+            gone += 1
+        else:
+            missing.append(names[model_id])
+
+    for reason, n in counts.most_common():
+        print(f"  {n:4d}  {reason}")
+    print(f"  {gone} config(s) deleted, {len(names) - len(ids)} kept, "
+          f"{len(names)} still recorded in the layer")
+    if missing:
+        # Not an error on a second run -- it means the tree was already pruned. Said out loud
+        # either way, because a delete that silently deleted nothing looks identical to one
+        # that worked.
+        print(f"  note: {len(missing)} already absent from the tree")
+    return 0
+
+
+def check(path, tree_root=None):
+    """Re-open and verify the invariants the normal form is about, importing nothing upstream."""
     from pxr import Usd
 
     stage = Usd.Stage.Open(str(path))
@@ -256,6 +411,27 @@ def check(path):
             failures.append(f"{p.GetName()}: repeated entries, so it is not interned")
         if any(v == "" for v in values):
             failures.append(f"{p.GetName()}: contains an empty string")
+
+        # EVERY PLACE THE CAPITALISATION BUG COULD LIVE, found rather than remembered.
+        #
+        # A licence resolved as `apache-2.0` failed a membership test against `Apache-2.0`
+        # and nine cleared models were deleted by capitalisation. That bug is not specific
+        # to licences: it is available wherever two spellings of one name are interned
+        # separately and something later compares one of them exactly.
+        #
+        # So every vocabulary is grouped by its normalised form, and any group with more
+        # than one member is reported. This is a warning rather than a failure, because the
+        # variants are real and the layer stores what the source said: `pytorch` and
+        # `Pytorch` are two spellings the zoo actually uses, and flattening them would be
+        # this file inventing an equivalence. What must not happen is code comparing against
+        # one of them and silently missing the other.
+        groups = collections.defaultdict(list)
+        for value in values:
+            groups[str(value).strip().lower()].append(value)
+        for folded, spellings in sorted(groups.items()):
+            if len(spellings) > 1:
+                print(f"  warn {p.GetName()}: {len(spellings)} spellings of {folded!r}: "
+                      f"{spellings} -- compare these normalised, never exactly")
 
     n_models = len(stage.GetPrimAtPath("/HailoModelZoo/Relations/Models")
                    .GetAttribute("model_id").Get() or [])
@@ -277,6 +453,27 @@ def check(path):
                 failures.append(f"{p.GetName()}: model_id past the end of Models")
         print(f"  ok   {p.GetName():22s} {len(cols)} columns, {lengths.pop()} rows")
 
+    # And the tree against the layer, when there is a tree to check. This is the invariant
+    # that makes the record trustworthy: every excluded model is gone from disk, and every
+    # model still on disk is one the policy kept.
+    if tree_root:
+        models = stage.GetPrimAtPath("/HailoModelZoo/Relations/Models")
+        paths = list(models.GetAttribute("config_path").Get() or [])
+        removed = set(stage.GetPrimAtPath("/HailoModelZoo/Relations/ModelRemoved")
+                      .GetAttribute("model_id").Get() or [])
+        root = pathlib.Path(tree_root)
+        still_there = [paths[i] for i in removed if (root / paths[i]).exists()]
+        vanished = [p for i, p in enumerate(paths) if i not in removed and not (root / p).exists()]
+        if still_there:
+            failures.append(f"{len(still_there)} excluded model(s) still on disk, "
+                            f"first: {still_there[0]}")
+        if vanished:
+            failures.append(f"{len(vanished)} kept model(s) missing from disk, "
+                            f"first: {vanished[0]}")
+        if not still_there and not vanished:
+            print(f"  ok   tree agrees with layer: {len(paths) - len(removed)} kept on disk, "
+                  f"{len(removed)} excluded and absent")
+
     for f in failures:
         print(f"  FAIL {f}")
     return 1 if failures else 0
@@ -287,10 +484,20 @@ def main(argv):
     ap.add_argument("checkout")
     ap.add_argument("out")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--prune", metavar="TREE",
+                    help="delete the excluded models' configs from this checkout")
     a = ap.parse_args(argv[1:])
     out = pathlib.Path(a.out)
     if a.check:
-        return check(out)
+        return check(out, a.prune)
+    # `--prune` USED TO SKIP THE BUILD when a layer already existed, and that cost an hour.
+    # A fixed generator was run with `--prune`, the old layer was still on disk, and the run
+    # pruned the tree against the verdicts it had made before the fix -- deleting nine models
+    # the new logic keeps, while printing counts that looked plausible. Build first, always;
+    # the layer is cheap and a stale one is not.
+    if a.prune:
+        rc = build(pathlib.Path(a.checkout), out)
+        return rc | prune(out, a.prune) | check(out, a.prune)
     out.unlink(missing_ok=True)
     rc = build(pathlib.Path(a.checkout), out)
     print()
